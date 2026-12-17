@@ -185,9 +185,74 @@ A saved result contains:
 - answers,
 - skipped problems.
 
-## Answers evaluation
+## Converting answers for evaluation
 
-Coming soon...
+Run the converter on the final JSON saved by the benchmark. Choose a new output filename.
+
+```sh
+python -m bmrs.converter.model_to_evaluation generated-answers.json ungraded-answers.json
+```
+
+To combine several runs, pass a directory of final result JSON files as the first argument. The converter reads them in sorted path order. Add `--recursive` to include subdirectories.
+
+The output groups entries first by task image (for example, `bb_m_01.png`), then by a user ID built from the run end time, model name, and strategy. If the same pair occurs twice, the first answer wins. Each entry copies the model’s full answer into both `left_answer` and `right_answer`, sets `time` to zero, and leaves `evaluation` empty.
+
+## Judging answers
+
+By default, the judge is configured to use jev-1.14.0 with choise mode (https://typesafe.ai/)
+API key should be configured in console as TYPESAFE_API_KEY
+The judge matches each task image to its reference evidence and examples, then asks for a choice among `CORRECT`, `INCORRECT`, and `UNKNOWN`. Preview a request before running live grading.
+```sh
+python -m bmrs.judge.run_jev_eval ungraded-answers.json --dry-run
+```
+
+The judge reads task metadata from `configs/judge_task_registry.json`. It saves reference answers and correct and incorrect examples from the `nikos74/BMRS` test split in `configs/judge_evidence/`. The 13 Markdown grading prompts go in `configs/judge_prompts/`.
+
+| Mode | Default behavior |
+|---|---|
+| `--dry-run` | Reuses saved evidence and prompts, downloads either set if missing, and prints the first pending request. |
+| `--prepare-only DIRECTORY` | Refreshes evidence and prompts from Hugging Face and writes a request bundle for inspection. |
+| Live grading | Refreshes evidence and prompts from Hugging Face and sends pending requests to the grading API. |
+
+Downloads print the URL and attempt number. The judge tries up to three times for a transient connection error. To preview entirely offline, supply both local directories explicitly.
+
+```sh
+python -m bmrs.judge.run_jev_eval ungraded-answers.json --dry-run \
+  --data-dir configs/judge_evidence --prompts-dir configs/judge_prompts
+```
+
+For custom tasks, pass `--task-registry PATH` for metadata and `--data-dir PATH` for `reference_answers_126_en.json` and `examples_en.json`. Each registered task needs entries in both files under its full ID, including the `.png` suffix. An existing `tasks.json` inside an explicit `--data-dir` also works when `--task-registry` is omitted. For custom grading instructions, pass `--prompts-dir PATH` pointing to a copy of the [judge prompt tree](configs/judge_prompts). Use the same overrides for preview and live grading.
+
+With `TYPESAFE_API_KEY` set in your environment, grade the answers and export the results.
+
+```sh
+python -m bmrs.judge.run_jev_eval ungraded-answers.json --output judged-answers.json
+python -m bmrs.judge.export_judge_csv judged-answers.json --output judged-answers.csv
+```
+
+Each successfully judged entry stores the verdict and class probabilities under `jev_evaluation`. The separate `evaluation` field holds the manual label.
+
+### Resuming and limiting grading
+
+To grade in batches, start with a new output file. This command processes up to 100 pending answers.
+
+```sh
+python -m bmrs.judge.run_jev_eval ungraded-answers.json --output batch-results.json --limit 100
+```
+
+Repeat the following command for each subsequent batch. The judge reuses successful judgments with matching request hashes and retries failed requests.
+
+```sh
+python -m bmrs.judge.run_jev_eval ungraded-answers.json --output batch-results.json --resume --limit 100
+```
+
+To finish all pending answers or continue an interrupted run, use the same input and output paths with `--resume`.
+
+```sh
+python -m bmrs.judge.run_jev_eval ungraded-answers.json --output batch-results.json --resume
+```
+
+Add `--overwrite` to a resume command to grade selected answers again, including previously successful ones.
 
 ## Troubleshooting
 
